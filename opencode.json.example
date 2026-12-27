@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "local-tools": {
+        "type": "local",
+        "command": [
+          "bundle",
+          "exec",
+          "ruby",
+          "/absolute/path/to/mcp-server/bin/mcp_server.rb"
+        ],
+        "cwd": "/absolute/path/to/mcp-server",
+        "environment": {
+          "ENABLE_GIT": "true",
+          "ENABLE_MYSQL": "false",
+          "MCP_FILE_ROOTS": "/absolute/path/to/projects"
+        },
+        "disabled": true
+      }
+    }
+  }
+}

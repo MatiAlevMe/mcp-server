@@ -17,7 +17,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+# lib/ is intentionally not ignored: it holds the Ruby server code.
 lib64/
 parts/
 sdist/
@@ -219,3 +219,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Ruby / Bundler
+.bundle/
+vendor/bundle/
+*.gem
+coverage/

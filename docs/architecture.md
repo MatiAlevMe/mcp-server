@@ -1,247 +1,81 @@
-# MCP Server Architecture Guide
+# MCP Server Architecture
 
-This guide explains how to implement a custom MCP server in any programming language. Follow these principles to create a new language implementation in this repository.
+This repository keeps one reference implementation, in Ruby, on `main`. It uses the official
+[Ruby SDK](https://ruby.sdk.modelcontextprotocol.io/) (`mcp`, 1.x) and speaks the stdio transport.
 
-## What is MCP?
+## Scope
 
-Model Context Protocol (MCP) enables AI agents to use external tools through a standardized interface. The agent communicates with the server via stdio (standard input/output), sending JSON-RPC messages.
+- One language only. A second implementation is added only when a real requirement proves it, and
+  never as a branch per language: `main` must always contain working code.
+- stdio only. `StreamableHTTPTransport` exists in the SDK but is not shipped here; exposing an HTTP
+  endpoint needs its own design for authorization, host/origin checks and deployment.
+- Read-only tools. Nothing in this server writes to disk, Git history or the database.
 
-## Core Components
+## Layers
 
-### 1. Entry Point
+| Layer | Responsibility | Location |
+|---|---|---|
+| Entry point | Load configuration, log to stderr, open stdio | `bin/mcp_server.rb` |
+| Server assembly | Choose tools from environment flags | `lib/mcp_server/server.rb` |
+| Guards | Root allowlist, SQL validation, truncation | `lib/mcp_server/safety.rb` |
+| Tools | One `MCP::Tool` subclass per capability | `lib/mcp_server/tools/` |
 
-The entry point initializes the server, loads configuration, and starts the transport layer.
+## Tool contract (SDK 1.x)
 
-**Responsibilities:**
-- Load environment variables or config file
-- Initialize database connections if needed
-- Register all tools with the server
-- Open stdio transport
+Each tool subclasses `MCP::Tool`, declares `tool_name`, `description`, `annotations` and
+`input_schema`, and implements `self.call(**arguments, server_context:)`. Results are built with
+`MCP::Tool::Response.new([{ type: "text", text: ... }])`; tool execution errors use
+`error: true`, which becomes `isError` in the response so the model can correct itself.
 
-**Example flow:**
-```
-1. Load config (env vars, .env file)
-2. Create server instance with name/version
-3. Define all tools (name, description, input schema)
-4. Open stdio transport
-5. Wait for connections
-```
+Argument keys arrive as symbols at every level. Nested objects must be read with symbol keys.
 
-### 2. Tool Definition
+## Security rules
 
-Each tool needs:
-- **Name** - Unique identifier (e.g., `db_query`, `file_read`)
-- **Description** - Human-readable explanation of what the tool does
-- **Input Schema** - JSON schema defining required/optional parameters
+1. Resolve every path with `Safety.resolve_path` before use; it compares against `MCP_FILE_ROOTS`
+   with a separator boundary so `/data/app` does not authorize `/data/app-evil`.
+2. Never build a shell string. Git runs with `Open3.capture3("git", *args)`; file search and listing
+   are plain Ruby.
+3. Reject Git refs that start with `-`; pass `--` before paths.
+4. Accept one read-only SQL statement. Strip comments, reject `;` inside the body, require a read
+   verb and reject write keywords.
+5. Interpolate identifiers only after `Safety.identifier?`.
+6. Connect to MySQL only when `ENABLE_MYSQL=true`.
+7. Write logs to `stderr`; `stdout` carries JSON-RPC.
+8. Truncate output and bound result counts.
 
-### 3. Tool Implementation
+These guards reduce accidental damage; they are not a sandbox. Use a dedicated read-only database
+user and the smallest possible file roots.
 
-Each tool is a function/class that:
-- Receives parameters as keyword arguments
-- Returns `MCP::Tool::Response` with results
-- Handles errors gracefully
+## Configuration
 
-### 4. Transport
+| Variable | Default | Meaning |
+|---|---|---|
+| `MCP_SERVER_NAME` | `personal-mcp` | Server name |
+| `MCP_SERVER_VERSION` | `1.0.0` | Server version |
+| `MCP_FILE_ROOTS` | working directory | Allowed read roots, separated by the OS path separator |
+| `ENABLE_GIT` | `false` | Load Git tools |
+| `ENABLE_MYSQL` | `false` | Load database tools |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | see `.env.example` | MySQL connection |
 
-MCP uses stdio transport:
-- Messages are JSON-RPC formatted
-- Agent sends requests via stdin
-- Server responds via stdout
+## Testing
 
-## Step-by-Step Implementation
+`bundle exec rake test` runs Minitest against temporary directories and a local Git repository.
+Coverage: root allowlisting, sibling-prefix rejection, SQL guards (including comments and stacked
+statements), invalid regexps, Git option injection, tool assembly and the two database guards that
+run before any connection.
 
-### Step 1: Initialize Project
-
-Create a new branch from `main`:
-
-```bash
-git checkout main
-git checkout -b python  # or ruby, node, go, etc.
-```
-
-### Step 2: Create Entry Point
-
-Create `bin/mcp_server` (or `bin/mcp_server.rb` for Ruby):
-
-```python
-#!/usr/bin/env python3
-# Entry point for Python MCP server
-
-import os
-import json
-from mcp_server import MCPServer
-
-server = MCPServer(
-    name=os.getenv('MCP_SERVER_NAME', 'python-mcp'),
-    version='1.0.0',
-    description='Custom MCP Server in Python'
-)
-
-# Define tools
-@server.tool(name='file_read', description='Read file contents')
-def file_read(path: str, limit: int = 100, offset: int = 0):
-    # Implementation
-    pass
-
-# Start server
-server.start(transport='stdio')
-```
-
-### Step 3: Define Tools
-
-Group tools by category:
-
-```
-lib/
-└── mcp_server/
-    ├── server.py          # Main server class
-    └── tools/
-        ├── mysql_tools.py # If using MySQL
-        ├── git_tools.py   # If using Git
-        └── file_tools.py  # Universal file operations
-```
-
-### Step 4: Create Configuration Template
-
-Create `.env.example`:
+Manual smoke test over stdio:
 
 ```bash
-MCP_SERVER_NAME=python-mcp
-MCP_SERVER_VERSION=1.0.0
-ENABLE_MYSQL=true
-ENABLE_GIT=true
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=
-DB_NAME=test
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
+  MCP_FILE_ROOTS="$PWD" bundle exec ruby bin/mcp_server.rb
 ```
 
-Create `kilo.json.example`:
+## What is deliberately absent
 
-```json
-{
-  "mcp": {
-    "python-mcp": {
-      "type": "local",
-      "command": ["python", "/path/to/bin/mcp_server"],
-      "environment": {
-        "ENABLE_MYSQL": "true"
-      },
-      "enabled": true,
-      "timeout": 120000
-    }
-  }
-}
-```
-
-### Step 5: Document Language-Specific Setup
-
-Create a `docs/LANGUAGE_SETUP.md` with:
-- Installation requirements
-- How to run the server
-- Testing instructions
-- Any language-specific notes
-
-## Tool Implementation Patterns
-
-### File Operations (Universal)
-
-```python
-def file_read(path: str, limit: int = 100, offset: int = 0):
-    """Read file contents with pagination."""
-    try:
-        with open(path, 'r') as f:
-            lines = f.readlines()[offset:offset+limit]
-            return {'text': ''.join(lines)}
-    except FileNotFoundError:
-        return {'error': f'File not found: {path}', 'is_error': True}
-```
-
-### Database Operations (MySQL Example)
-
-```python
-def db_query(query: str):
-    """Execute SQL query (SELECT only)."""
-    if not is_safe_query(query):
-        return {'error': 'Unsafe query rejected', 'is_error': True}
-
-    conn = get_db_connection()
-    result = conn.execute(query)
-    return {'text': json.dumps(result.fetchall())}
-```
-
-### Git Operations
-
-```python
-def git_log(count: int = 10):
-    """Show recent commits."""
-    result = run_command(f'git log --oneline -n {count}')
-    return {'text': result.stdout}
-```
-
-## Environment Variables Convention
-
-All MCP servers should respect these standard environment variables:
-
-| Variable | Purpose |
-|----------|---------|
-| `MCP_SERVER_NAME` | Server identifier |
-| `MCP_SERVER_VERSION` | Version string |
-| `MCP_SERVER_DESCRIPTION` | Human-readable description |
-| `ENABLE_MYSQL` | Enable MySQL tools (true/false) |
-| `ENABLE_GIT` | Enable Git tools (true/false) |
-| `DB_HOST` | Database host |
-| `DB_PORT` | Database port |
-| `DB_USER` | Database username |
-| `DB_PASSWORD` | Database password |
-| `DB_NAME` | Database name |
-
-## Testing Your MCP Server
-
-### Manual Test
-
-Run the server and verify startup:
-
-```bash
-ruby bin/mcp_server.rb
-# Should output:
-# Starting MCP Server...
-# Available Tools:
-#   - db_query
-#   - file_read
-#   ...
-```
-
-### List Tools
-
-The server should respond to `tools/list` requests with all available tools and their schemas.
-
-### Integration Test
-
-1. Start the server
-2. Send a JSON-RPC request via stdin
-3. Verify JSON-RPC response via stdout
-
-## Checklist for New Language Implementation
-
-- [ ] Branch created from `main`
-- [ ] Entry point (`bin/mcp_server` or equivalent)
-- [ ] Tool definitions registered
-- [ ] File tools implemented
-- [ ] MySQL tools implemented (if applicable)
-- [ ] Git tools implemented (if applicable)
-- [ ] `.env.example` created
-- [ ] `kilo.json.example` created
-- [ ] `docs/LANGUAGE_SETUP.md` created
-- [ ] README updated with language quick reference
-- [ ] Tests created
-
-## Existing Implementations
-
-| Language | Branch | Status |
-|----------|--------|--------|
-| Ruby | `ruby` | Active |
-| Python | `python` | Planned |
-| Node.js | `node` | Planned |
-| Go | `go` | Planned |
+- No HTTP transport, authentication layer or multi-tenant handling.
+- No write tools (no file edit, no SQL writes, no Git mutations).
+- No language variants or generated scaffolding.
+- No custom event store or session management.
