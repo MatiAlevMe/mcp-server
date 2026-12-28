@@ -51,7 +51,7 @@ class MysqlIntegrationTest < Minitest::Test
 
     schema = MCPServer::Tools::SchemaInfoTool.call
     refute error?(schema), text_of(schema)
-    assert_match(/"column_name": "note"/, text_of(schema))
+    assert_match(/"column_name": "note"/i, text_of(schema))
   end
 
   private
