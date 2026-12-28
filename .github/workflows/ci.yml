@@ -20,7 +20,7 @@ jobs:
       # mysql2 needs a client library; the suite does not use it.
       BUNDLE_WITHOUT: mysql
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.1"
@@ -52,7 +52,7 @@ jobs:
       DB_PASSWORD: root
       DB_NAME: mcp_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install MySQL client library
         run: |
           sudo apt-get update
