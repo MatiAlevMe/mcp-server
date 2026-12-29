@@ -3,7 +3,8 @@
 A small, read-only MCP server built on the official Ruby SDK (`mcp`, 1.x). It exposes local
 filesystem, Git and optional read-only MySQL tools to any MCP client, including OpenCode.
 
-The implementation lives on `main`. The old `ruby` branch is kept as history and is no longer
+The implementation lives on `main`. The old `ruby` branch was removed; its history remains reachable
+through commit `a82392e` and is no longer
 maintained.
 
 ## Tools
